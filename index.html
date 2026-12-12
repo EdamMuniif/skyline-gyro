@@ -36,6 +36,30 @@
     .gimbal-ring {
       transition: transform 60ms linear;
     }
+    /* Fallback layout & visibility rules if Tailwind CDN is blocked or slow on mobile */
+    .hidden { display: none !important; }
+    .fixed { position: fixed; }
+    .inset-0 { top: 0; right: 0; bottom: 0; left: 0; }
+    .flex { display: flex; }
+    .flex-col { flex-direction: column; }
+    .items-center { align-items: center; }
+    .justify-center { justify-content: center; }
+    .justify-between { justify-content: space-between; }
+    .z-10 { z-index: 10; }
+    .z-20 { z-index: 20; }
+    .z-30 { z-index: 30; }
+    .z-40 { z-index: 40; }
+    .z-50 { z-index: 50; }
+    .w-full { width: 100%; }
+    .h-full { height: 100%; }
+    .p-4 { padding: 1rem; }
+    .p-5 { padding: 1.25rem; }
+    .p-6 { padding: 1.5rem; }
+    .rounded-2xl { border-radius: 1rem; }
+    .rounded-3xl { border-radius: 1.5rem; }
+    .bg-slate-950 { background-color: #020617; }
+    .text-white { color: #ffffff; }
+    button { font-family: inherit; }
   </style>
 </head>
 <body>
@@ -246,26 +270,10 @@
       const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('skyline_gyro_' + roomCode) : null;
 
       const state = {
-        running: false,
-        paused: false,
-        gameOver: false,
-        score: 0,
-        rings: 0,
-        best: 0,
-        hull: 100,
-        speed: 240,
-        boosting: false,
-        pitch: 0,
-        roll: 0,
-        yaw: 0,
-        zeroPitch: 0,
-        zeroRoll: 0,
-        gyroActive: false,
-        phoneConnected: false,
-        simPhone: false,
-        audioEnabled: true,
-        keys: {},
-        pointerOffset: { x: 0, y: 0 },
+        running: false, paused: false, gameOver: false, score: 0, rings: 0, best: 0,
+        hull: 100, speed: 240, boosting: false, pitch: 0, roll: 0, yaw: 0,
+        zeroPitch: 0, zeroRoll: 0, gyroActive: false, phoneConnected: false,
+        simPhone: false, audioEnabled: true, keys: {}, pointerOffset: { x: 0, y: 0 },
         lastTelemetryAt: 0
       };
 
@@ -274,7 +282,6 @@
         if (savedBest) state.best = parseInt(savedBest, 10) || 0;
       } catch (_) {}
 
-      // DOM references
       const canvas = document.getElementById('scene-canvas');
       const hudScore = document.getElementById('hud-score');
       const hudRings = document.getElementById('hud-rings');
@@ -305,165 +312,95 @@
       }
 
       let customBaseUrl = '';
-
       function isReachableUrl(url) {
         return /^https?:\/\//i.test(url) && !/^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(url);
       }
-
       function buildPairUrl() {
         const rawBase = (customBaseUrl || window.location.href).split('?')[0];
         const sep = rawBase.includes('?') ? '&' : '?';
         return `${rawBase}${sep}mode=controller&room=${encodeURIComponent(roomCode)}`;
       }
 
-      // Real ISO/IEC 18004 QR Code (Version 3-L, 29x29, byte mode) with GF(256) Reed-Solomon ECC
       function encodeQrMatrix(text) {
         const bytes = new TextEncoder().encode(text.slice(0, 53));
-        const size = 29;
-        const totalData = 55;
-        const eccCount = 15;
-
+        const size = 29, totalData = 55, eccCount = 15;
         const bits = [];
-        const pushBits = (val, len) => {
-          for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
-        };
-        pushBits(0b0100, 4);
-        pushBits(bytes.length, 8);
+        const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+        pushBits(0b0100, 4); pushBits(bytes.length, 8);
         for (let i = 0; i < bytes.length; i++) pushBits(bytes[i], 8);
         const maxBits = totalData * 8;
         for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
         while (bits.length % 8 !== 0) bits.push(0);
-        const padBytes = [0xec, 0x11];
-        let pIdx = 0;
-        while (bits.length < maxBits) {
-          pushBits(padBytes[pIdx % 2], 8);
-          pIdx++;
-        }
-
+        const padBytes = [0xec, 0x11]; let pIdx = 0;
+        while (bits.length < maxBits) { pushBits(padBytes[pIdx % 2], 8); pIdx++; }
         const dataCodewords = [];
         for (let i = 0; i < totalData; i++) {
-          let b = 0;
-          for (let k = 0; k < 8; k++) b = (b << 1) | bits[i * 8 + k];
-          dataCodewords.push(b);
+          let b = 0; for (let k = 0; k < 8; k++) b = (b << 1) | bits[i * 8 + k]; dataCodewords.push(b);
         }
-
-        // GF(256) arithmetic for RS(70, 55)
-        const exp = new Array(512).fill(0);
-        const log = new Array(256).fill(0);
+        const exp = new Array(512).fill(0), log = new Array(256).fill(0);
         let x = 1;
-        for (let i = 0; i < 255; i++) {
-          exp[i] = x;
-          log[x] = i;
-          x <<= 1;
-          if (x & 0x100) x ^= 0x11d;
-        }
+        for (let i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
         for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
-
         const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : exp[(log[a] + log[b]) % 255];
-
         let gen = [1];
         for (let i = 0; i < eccCount; i++) {
           const next = new Array(gen.length + 1).fill(0);
-          for (let j = 0; j < gen.length; j++) {
-            next[j] ^= gen[j];
-            next[j + 1] ^= gfMul(gen[j], exp[i]);
-          }
+          for (let j = 0; j < gen.length; j++) { next[j] ^= gen[j]; next[j + 1] ^= gfMul(gen[j], exp[i]); }
           gen = next;
         }
-
         const ecc = new Array(eccCount).fill(0);
         for (let i = 0; i < dataCodewords.length; i++) {
-          const factor = dataCodewords[i] ^ ecc[0];
-          ecc.shift();
-          ecc.push(0);
-          for (let j = 0; j < eccCount; j++) {
-            ecc[j] ^= gfMul(gen[j + 1], factor);
-          }
+          const factor = dataCodewords[i] ^ ecc[0]; ecc.shift(); ecc.push(0);
+          for (let j = 0; j < eccCount; j++) ecc[j] ^= gfMul(gen[j + 1], factor);
         }
-
         const codewords = dataCodewords.concat(ecc);
         const matrix = Array.from({ length: size }, () => Array(size).fill(null));
         const reserved = Array.from({ length: size }, () => Array(size).fill(false));
-
         const placeFinder = (r0, c0) => {
-          for (let r = -1; r <= 7; r++) {
-            for (let c = -1; c <= 7; c++) {
-              const rr = r0 + r, cc = c0 + c;
-              if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
-              const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
-              const border = r === 0 || r === 6 || c === 0 || c === 6;
-              const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-              matrix[rr][cc] = (inBox && (border || center)) ? 1 : 0;
-              reserved[rr][cc] = true;
-            }
+          for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
+            const rr = r0 + r, cc = c0 + c;
+            if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+            const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+            const border = r === 0 || r === 6 || c === 0 || c === 6;
+            const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+            matrix[rr][cc] = (inBox && (border || center)) ? 1 : 0; reserved[rr][cc] = true;
           }
         };
-        placeFinder(0, 0);
-        placeFinder(0, size - 7);
-        placeFinder(size - 7, 0);
-
-        // Alignment pattern at (22, 22)
-        for (let r = -2; r <= 2; r++) {
-          for (let c = -2; c <= 2; c++) {
-            const rr = 22 + r, cc = 22 + c;
-            const dark = Math.max(Math.abs(r), Math.abs(c)) !== 1;
-            matrix[rr][cc] = dark ? 1 : 0;
-            reserved[rr][cc] = true;
-          }
+        placeFinder(0, 0); placeFinder(0, size - 7); placeFinder(size - 7, 0);
+        for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) {
+          matrix[22 + r][22 + c] = Math.max(Math.abs(r), Math.abs(c)) !== 1 ? 1 : 0;
+          reserved[22 + r][22 + c] = true;
         }
-
-        // Timing patterns
         for (let i = 8; i < size - 8; i++) {
           const val = (i % 2 === 0) ? 1 : 0;
-          if (!reserved[6][i]) { matrix[6][i] = val; reserved[6][i] = true; }
-          if (!reserved[i][6]) { matrix[i][6] = val; reserved[i][6] = true; }
+          matrix[6][i] = val; reserved[6][i] = true;
+          matrix[i][6] = val; reserved[i][6] = true;
         }
-        matrix[size - 8][8] = 1;
-        reserved[size - 8][8] = true;
-
-        // Reserve format info cells
-        for (let i = 0; i < 9; i++) {
-          reserved[8][i] = true;
-          reserved[i][8] = true;
-        }
-        for (let i = 0; i < 8; i++) {
-          reserved[8][size - 1 - i] = true;
-          reserved[size - 1 - i][8] = true;
-        }
-
-        // Zigzag data placement
+        matrix[size - 8][8] = 1; reserved[size - 8][8] = true;
+        for (let i = 0; i < 9; i++) { reserved[8][i] = true; reserved[i][8] = true; }
+        for (let i = 0; i < 8; i++) { reserved[8][size - 1 - i] = true; reserved[size - 1 - i][8] = true; }
         const stream = [];
-        for (const cw of codewords) {
-          for (let b = 7; b >= 0; b--) stream.push((cw >>> b) & 1);
-        }
-        let sIdx = 0;
-        let dir = -1;
+        for (const cw of codewords) for (let b = 7; b >= 0; b--) stream.push((cw >>> b) & 1);
+        let sIdx = 0, dir = -1;
         for (let col = size - 1; col > 0; col -= 2) {
           if (col === 6) col = 5;
           for (let row = (dir === -1 ? size - 1 : 0); row >= 0 && row < size; row += dir) {
             for (let dc = 0; dc < 2; dc++) {
               const c = col - dc;
               if (reserved[row][c]) continue;
-              const bit = stream[sIdx++] || 0;
-              const mask = ((row + c) % 2 === 0) ? 1 : 0;
-              matrix[row][c] = bit ^ mask;
+              matrix[row][c] = (stream[sIdx++] || 0) ^ (((row + c) % 2 === 0) ? 1 : 0);
             }
           }
           dir = -dir;
         }
-
-        // Format info for ECC L (01) and mask 0 (000) -> 0x77c4
         const fmtBits = 0x77c4;
         const fmtCoordsA = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
         const fmtCoordsB = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
         for (let i = 0; i < 15; i++) {
           const bit = (fmtBits >>> (14 - i)) & 1;
-          const [r1, c1] = fmtCoordsA[i];
-          const [r2, c2] = fmtCoordsB[i];
-          matrix[r1][c1] = bit;
-          matrix[r2][c2] = bit;
+          const [r1, c1] = fmtCoordsA[i], [r2, c2] = fmtCoordsB[i];
+          matrix[r1][c1] = bit; matrix[r2][c2] = bit;
         }
-
         return matrix;
       }
 
@@ -474,65 +411,37 @@
         document.getElementById('qr-code-text').textContent = `ROOM ${roomCode}`;
         document.getElementById('room-badge').textContent = `Room ${roomCode}`;
         document.getElementById('phone-room-label').textContent = `Room ${roomCode}`;
-
-        const warnEl = document.getElementById('qr-host-warning');
-        warnEl.classList.toggle('hidden', isReachableUrl(url));
-
+        document.getElementById('qr-host-warning').classList.toggle('hidden', isReachableUrl(url));
         const qrCanvas = document.getElementById('qr-canvas');
         const ctx = qrCanvas.getContext('2d');
         const matrix = encodeQrMatrix(url);
-        const n = matrix.length;
-        const quiet = 2;
+        const n = matrix.length, quiet = 2;
         const scale = Math.floor(qrCanvas.width / (n + quiet * 2));
         const offset = Math.floor((qrCanvas.width - n * scale) / 2);
-
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, qrCanvas.width, qrCanvas.height);
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, qrCanvas.width, qrCanvas.height);
         ctx.fillStyle = '#0f172a';
-        for (let r = 0; r < n; r++) {
-          for (let c = 0; c < n; c++) {
-            if (matrix[r][c]) {
-              ctx.fillRect(offset + c * scale, offset + r * scale, scale, scale);
-            }
-          }
-        }
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (matrix[r][c]) ctx.fillRect(offset + c * scale, offset + r * scale, scale, scale);
       }
 
-      // Synthesized Web Audio engine
-      let audioCtx = null;
-      let engineOsc = null;
-      let engineGain = null;
-
+      let audioCtx = null, engineOsc = null, engineGain = null;
       function initAudio() {
         if (audioCtx || !state.audioEnabled) return;
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         if (!AudioContext) return;
         audioCtx = new AudioContext();
-        engineOsc = audioCtx.createOscillator();
-        engineGain = audioCtx.createGain();
-        engineOsc.type = 'sawtooth';
-        engineOsc.frequency.value = 68;
-        engineGain.gain.value = 0.025;
-        engineOsc.connect(engineGain);
-        engineGain.connect(audioCtx.destination);
-        engineOsc.start();
+        engineOsc = audioCtx.createOscillator(); engineGain = audioCtx.createGain();
+        engineOsc.type = 'sawtooth'; engineOsc.frequency.value = 68; engineGain.gain.value = 0.025;
+        engineOsc.connect(engineGain); engineGain.connect(audioCtx.destination); engineOsc.start();
       }
-
       function playCue(freq, duration = 0.14) {
         if (!state.audioEnabled || !audioCtx) return;
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+        osc.type = 'triangle'; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
         gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + duration);
+        osc.connect(gain); gain.connect(audioCtx.destination); osc.start(); osc.stop(audioCtx.currentTime + duration);
       }
 
-      // Three.js Cityscape Scene
       const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
@@ -540,95 +449,38 @@
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(0x13132b);
       scene.fog = new THREE.FogExp2(0x1b1a38, 0.0036);
-
       const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 460);
 
-      // Dusk sky dome
       const skyGeo = new THREE.SphereGeometry(360, 32, 20);
       const skyMat = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          topColor: { value: new THREE.Color(0x090d24) },
-          midColor: { value: new THREE.Color(0x3b2654) },
-          horizonColor: { value: new THREE.Color(0xf97316) }
-        },
-        vertexShader: `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 topColor;
-          uniform vec3 midColor;
-          uniform vec3 horizonColor;
-          varying vec3 vWorldPos;
-          void main() {
-            float h = normalize(vWorldPos).y;
-            vec3 col = mix(horizonColor, midColor, smoothstep(-0.08, 0.28, h));
-            col = mix(col, topColor, smoothstep(0.24, 0.85, h));
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `
+        side: THREE.BackSide, depthWrite: false,
+        uniforms: { topColor: { value: new THREE.Color(0x090d24) }, midColor: { value: new THREE.Color(0x3b2654) }, horizonColor: { value: new THREE.Color(0xf97316) } },
+        vertexShader: `varying vec3 vWorldPos; void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vWorldPos = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+        fragmentShader: `uniform vec3 topColor; uniform vec3 midColor; uniform vec3 horizonColor; varying vec3 vWorldPos; void main() { float h = normalize(vWorldPos).y; vec3 col = mix(horizonColor, midColor, smoothstep(-0.08, 0.28, h)); col = mix(col, topColor, smoothstep(0.24, 0.85, h)); gl_FragColor = vec4(col, 1.0); }`
       });
       scene.add(new THREE.Mesh(skyGeo, skyMat));
-
-      const hemiLight = new THREE.HemisphereLight(0xfdba74, 0x0f172a, 1.25);
-      scene.add(hemiLight);
+      scene.add(new THREE.HemisphereLight(0xfdba74, 0x0f172a, 1.25));
       const sunLight = new THREE.DirectionalLight(0xffedd5, 1.75);
       sunLight.position.set(90, 68, -220);
       scene.add(sunLight);
 
-      // Harbor reflection plane
-      const groundGeo = new THREE.PlaneGeometry(560, 560, 24, 24);
-      const groundMat = new THREE.MeshStandardMaterial({ color: 0x0b172a, roughness: 0.22, metalness: 0.78 });
-      const ground = new THREE.Mesh(groundGeo, groundMat);
-      ground.rotation.x = -Math.PI / 2;
-      ground.position.y = -28;
-      scene.add(ground);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(560, 560, 24, 24), new THREE.MeshStandardMaterial({ color: 0x0b172a, roughness: 0.22, metalness: 0.78 }));
+      ground.rotation.x = -Math.PI / 2; ground.position.y = -28; scene.add(ground);
 
-      // Plane rig
       const planeGroup = new THREE.Group();
-      const fuselage = new THREE.Mesh(
-        new THREE.ConeGeometry(1.1, 5.2, 8),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.25 })
-      );
-      fuselage.rotation.x = Math.PI / 2;
-      planeGroup.add(fuselage);
-
-      const wings = new THREE.Mesh(
-        new THREE.BoxGeometry(7.2, 0.22, 1.5),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.3, roughness: 0.3 })
-      );
-      wings.position.z = 0.2;
-      planeGroup.add(wings);
-
-      const tail = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 0.18, 0.8),
-        new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.2, roughness: 0.4 })
-      );
-      tail.position.set(0, 0.65, 2.0);
-      planeGroup.add(tail);
-
-      const canopy = new THREE.Mesh(
-        new THREE.SphereGeometry(0.62, 12, 10),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.1, metalness: 0.8 })
-      );
-      canopy.scale.set(0.85, 0.65, 1.8);
-      canopy.position.set(0, 0.55, -0.35);
-      planeGroup.add(canopy);
-
+      const fuselage = new THREE.Mesh(new THREE.ConeGeometry(1.1, 5.2, 8), new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.25 }));
+      fuselage.rotation.x = Math.PI / 2; planeGroup.add(fuselage);
+      const wings = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.22, 1.5), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.3, roughness: 0.3 }));
+      wings.position.z = 0.2; planeGroup.add(wings);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.8), new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.2, roughness: 0.4 }));
+      tail.position.set(0, 0.65, 2.0); planeGroup.add(tail);
+      const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.1, metalness: 0.8 }));
+      canopy.scale.set(0.85, 0.65, 1.8); canopy.position.set(0, 0.55, -0.35); planeGroup.add(canopy);
       const burnerMat = new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.88 });
       const afterburner = new THREE.Mesh(new THREE.ConeGeometry(0.68, 3.6, 10), burnerMat);
-      afterburner.rotation.x = -Math.PI / 2;
-      afterburner.position.set(0, 0, 4.1);
-      planeGroup.add(afterburner);
+      afterburner.rotation.x = -Math.PI / 2; afterburner.position.set(0, 0, 4.1); planeGroup.add(afterburner);
       scene.add(planeGroup);
 
-      // Wingtip contrails
       const trailLen = 26;
       const leftTrailPts = Array.from({ length: trailLen }, () => new THREE.Vector3(0, 8, 0));
       const rightTrailPts = Array.from({ length: trailLen }, () => new THREE.Vector3(0, 8, 0));
@@ -637,123 +489,54 @@
       const rightTrail = new THREE.Line(new THREE.BufferGeometry().setFromPoints(rightTrailPts), trailMat);
       scene.add(leftTrail, rightTrail);
 
-      // Procedural lit window texture for skyscrapers
-      const winCanvas = document.createElement('canvas');
-      winCanvas.width = 128;
-      winCanvas.height = 256;
-      const wctx = winCanvas.getContext('2d');
-      wctx.fillStyle = '#0f172a';
-      wctx.fillRect(0, 0, 128, 256);
-      for (let row = 6; row < 252; row += 12) {
-        for (let col = 6; col < 124; col += 10) {
-          const r = Math.random();
-          if (r > 0.46) {
-            wctx.fillStyle = r > 0.85 ? '#7dd3fc' : (r > 0.62 ? '#fde68a' : '#f8fafc');
-            wctx.fillRect(col, row, 5, 7);
-          }
-        }
+      const winCanvas = document.createElement('canvas'); winCanvas.width = 128; winCanvas.height = 256;
+      const wctx = winCanvas.getContext('2d'); wctx.fillStyle = '#0f172a'; wctx.fillRect(0, 0, 128, 256);
+      for (let row = 6; row < 252; row += 12) for (let col = 6; col < 124; col += 10) {
+        const r = Math.random();
+        if (r > 0.46) { wctx.fillStyle = r > 0.85 ? '#7dd3fc' : (r > 0.62 ? '#fde68a' : '#f8fafc'); wctx.fillRect(col, row, 5, 7); }
       }
       const windowTex = new THREE.CanvasTexture(winCanvas);
-      windowTex.wrapS = THREE.RepeatWrapping;
-      windowTex.wrapT = THREE.RepeatWrapping;
-      windowTex.repeat.set(1, 3);
+      windowTex.wrapS = windowTex.wrapT = THREE.RepeatWrapping; windowTex.repeat.set(1, 3);
 
-      // City buildings & aerial rings
-      const buildings = [];
-      const buildingGeo = new THREE.BoxGeometry(1, 1, 1);
-      const windowMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
-
+      const buildings = [], buildingGeo = new THREE.BoxGeometry(1, 1, 1), windowMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
       function spawnBuilding(zPos) {
         const side = Math.random() < 0.5 ? -1 : 1;
         const x = side * (16 + Math.random() * 58) + (Math.random() - 0.5) * 14;
-        const w = 8 + Math.random() * 12;
-        const d = 8 + Math.random() * 12;
-        const h = 24 + Math.random() * 76;
-        const mat = new THREE.MeshStandardMaterial({
-          map: windowTex,
-          emissiveMap: windowTex,
-          emissive: new THREE.Color(0xffffff),
-          emissiveIntensity: 0.55,
-          roughness: 0.52,
-          metalness: 0.42
-        });
-        const mesh = new THREE.Mesh(buildingGeo, mat);
-        mesh.scale.set(w, h, d);
-        mesh.position.set(x, -28 + h / 2, zPos);
-
-        if (h > 62) {
-          const crown = new THREE.Mesh(buildingGeo, mat);
-          crown.scale.set(0.55, 0.14, 0.55);
-          crown.position.y = h / 2 + h * 0.07;
-          mesh.add(crown);
-        }
-
-        const beacon = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.9, d * 0.86), windowMat);
-        beacon.position.y = h / 2 - 1.2;
-        mesh.add(beacon);
-
-        scene.add(mesh);
-        buildings.push({ mesh, w, h, d });
+        const w = 8 + Math.random() * 12, d = 8 + Math.random() * 12, h = 24 + Math.random() * 76;
+        const mat = new THREE.MeshStandardMaterial({ map: windowTex, emissiveMap: windowTex, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.55, roughness: 0.52, metalness: 0.42 });
+        const mesh = new THREE.Mesh(buildingGeo, mat); mesh.scale.set(w, h, d); mesh.position.set(x, -28 + h / 2, zPos);
+        if (h > 62) { const crown = new THREE.Mesh(buildingGeo, mat); crown.scale.set(0.55, 0.14, 0.55); crown.position.y = h / 2 + h * 0.07; mesh.add(crown); }
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.9, d * 0.86), windowMat); beacon.position.y = h / 2 - 1.2; mesh.add(beacon);
+        scene.add(mesh); buildings.push({ mesh, w, h, d });
       }
+      for (let i = 0; i < 64; i++) spawnBuilding(-i * 6.5 - 15);
 
-      for (let i = 0; i < 64; i++) {
-        spawnBuilding(-i * 6.5 - 15);
-      }
-
-      const rings = [];
-      const ringGeo = new THREE.TorusGeometry(6.2, 0.35, 12, 32);
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: 0xfbbf24,
-        emissive: 0xd97706,
-        emissiveIntensity: 0.7,
-        roughness: 0.2
-      });
-
+      const rings = [], ringGeo = new THREE.TorusGeometry(6.2, 0.35, 12, 32);
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.7, roughness: 0.2 });
       function spawnRing(zPos) {
         const ring = new THREE.Mesh(ringGeo, ringMat.clone());
         ring.position.set((Math.random() - 0.5) * 24, -4 + Math.random() * 24, zPos);
-        scene.add(ring);
-        rings.push({ mesh: ring, passed: false });
+        scene.add(ring); rings.push({ mesh: ring, passed: false });
       }
-
-      for (let i = 0; i < 10; i++) {
-        spawnRing(-i * 34 - 45);
-      }
+      for (let i = 0; i < 10; i++) spawnRing(-i * 34 - 45);
 
       const flight = { x: 0, y: 8, z: 0 };
-
       function resetFlight() {
-        state.score = 0;
-        state.rings = 0;
-        state.hull = 100;
-        state.speed = 240;
-        state.gameOver = false;
-        state.paused = false;
-        flight.x = 0;
-        flight.y = 8;
-        rings.forEach((r, idx) => {
-          r.passed = false;
-          r.mesh.position.set((Math.random() - 0.5) * 20, -2 + Math.random() * 20, -idx * 34 - 45);
-        });
+        state.score = 0; state.rings = 0; state.hull = 100; state.speed = 240; state.gameOver = false; state.paused = false;
+        flight.x = 0; flight.y = 8;
+        rings.forEach((r, idx) => { r.passed = false; r.mesh.position.set((Math.random() - 0.5) * 20, -2 + Math.random() * 20, -idx * 34 - 45); });
         updateHud();
       }
-
       function updateHud() {
         hudScore.textContent = Math.floor(state.score).toLocaleString();
         hudRings.textContent = String(state.rings);
         hudSpeed.textContent = `${Math.round(state.speed)} kt`;
         const hull = Math.max(0, Math.round(state.hull));
-        hudHullPct.textContent = `${hull}%`;
-        hudHullBar.style.width = `${hull}%`;
+        hudHullPct.textContent = `${hull}%`; hudHullBar.style.width = `${hull}%`;
       }
-
       function triggerGameOver() {
-        state.running = false;
-        state.gameOver = true;
-        if (state.score > state.best) {
-          state.best = Math.floor(state.score);
-          try { localStorage.setItem(STORAGE_BEST_KEY, String(state.best)); } catch (_) {}
-        }
+        state.running = false; state.gameOver = true;
+        if (state.score > state.best) { state.best = Math.floor(state.score); try { localStorage.setItem(STORAGE_BEST_KEY, String(state.best)); } catch (_) {} }
         playCue(150, 0.35);
         modalTitle.textContent = 'Hull Compromised';
         modalDesc.textContent = 'You clipped a skyscraper in the corridor. Recenter your gimbal and launch again.';
@@ -761,10 +544,9 @@
         finalScore.textContent = Math.floor(state.score).toLocaleString();
         finalRings.textContent = String(state.rings);
         finalBest.textContent = state.best.toLocaleString();
-        overlayModal.classList.remove('hidden');
+        overlayModal.classList.remove('hidden'); overlayModal.style.display = 'flex';
       }
 
-      // Pairing / BroadcastChannel sync
       function setConnectedUi(connected, labelText) {
         state.phoneConnected = connected;
         linkDot.className = `inline-block w-2.5 h-2.5 rounded-full ${connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`;
@@ -776,129 +558,75 @@
       if (channel) {
         channel.onmessage = (ev) => {
           const msg = ev.data || {};
-          if (msg.type === 'hello') {
-            setConnectedUi(true, 'Phone gyro connected');
-            channel.postMessage({ type: 'ack', room: roomCode });
-          } else if (msg.type === 'gyro' && !isPhoneMode) {
-            state.lastTelemetryAt = performance.now();
-            setConnectedUi(true, 'Streaming live gimbal');
+          if (msg.type === 'hello') { setConnectedUi(true, 'Phone gyro connected'); channel.postMessage({ type: 'ack', room: roomCode }); }
+          else if (msg.type === 'gyro' && !isPhoneMode) {
+            state.lastTelemetryAt = performance.now(); setConnectedUi(true, 'Streaming live gimbal');
             state.pitch = Math.max(-1, Math.min(1, msg.pitch || 0));
             state.roll = Math.max(-1, Math.min(1, msg.roll || 0));
-            state.yaw = msg.yaw || 0;
-            state.boosting = Boolean(msg.boost);
+            state.yaw = msg.yaw || 0; state.boosting = Boolean(msg.boost);
           }
         };
       }
 
-      // Phone Controller mode
+      const desktopUi = document.getElementById('desktop-ui');
       function enterPhoneView() {
-        phoneUi.classList.remove('hidden');
-        phoneUi.classList.add('flex');
+        desktopUi.style.display = 'none'; overlayModal.style.display = 'none'; qrModal.style.display = 'none';
+        phoneUi.classList.remove('hidden'); phoneUi.classList.add('flex'); phoneUi.style.display = 'flex';
         if (channel) channel.postMessage({ type: 'hello', room: roomCode });
       }
-
       function exitPhoneView() {
-        phoneUi.classList.add('hidden');
-        phoneUi.classList.remove('flex');
+        phoneUi.classList.add('hidden'); phoneUi.classList.remove('flex'); phoneUi.style.display = 'none';
+        desktopUi.style.display = '';
       }
-
-      if (isPhoneMode) {
-        overlayModal.classList.add('hidden');
-        enterPhoneView();
-      }
+      if (isPhoneMode) { overlayModal.classList.add('hidden'); overlayModal.style.display = 'none'; enterPhoneView(); }
 
       function handleOrientation(event) {
-        const rawBeta = typeof event.beta === 'number' ? event.beta : 0;
-        const rawGamma = typeof event.gamma === 'number' ? event.gamma : 0;
-        const rawAlpha = typeof event.alpha === 'number' ? event.alpha : 0;
-
-        const pitchDeg = rawBeta - state.zeroPitch;
-        const rollDeg = rawGamma - state.zeroRoll;
-
+        const pitchDeg = (typeof event.beta === 'number' ? event.beta : 0) - state.zeroPitch;
+        const rollDeg = (typeof event.gamma === 'number' ? event.gamma : 0) - state.zeroRoll;
         state.pitch = Math.max(-1, Math.min(1, pitchDeg / 35));
         state.roll = Math.max(-1, Math.min(1, rollDeg / 35));
-        state.yaw = Math.round(rawAlpha);
-
+        state.yaw = Math.round(typeof event.alpha === 'number' ? event.alpha : 0);
         document.getElementById('gyro-pitch').textContent = `${Math.round(pitchDeg)}°`;
         document.getElementById('gyro-roll').textContent = `${Math.round(rollDeg)}°`;
         document.getElementById('gyro-yaw').textContent = `${state.yaw}°`;
-
-        const puck = document.getElementById('phone-gimbal-puck');
-        puck.style.transform = `translate(${state.roll * 56}px, ${state.pitch * 56}px)`;
-
-        if (channel) {
-          channel.postMessage({
-            type: 'gyro',
-            room: roomCode,
-            pitch: state.pitch,
-            roll: state.roll,
-            yaw: state.yaw,
-            boost: state.boosting
-          });
-        }
+        document.getElementById('phone-gimbal-puck').style.transform = `translate(${state.roll * 56}px, ${state.pitch * 56}px)`;
+        if (channel) channel.postMessage({ type: 'gyro', room: roomCode, pitch: state.pitch, roll: state.roll, yaw: state.yaw, boost: state.boosting });
       }
 
       document.getElementById('btn-enable-gyro').addEventListener('click', async () => {
         try {
           if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-            const res = await DeviceOrientationEvent.requestPermission();
-            if (res !== 'granted') {
-              showToast('Gyro permission declined');
-              return;
-            }
+            if (await DeviceOrientationEvent.requestPermission() !== 'granted') { showToast('Gyro permission declined'); return; }
           }
           window.addEventListener('deviceorientation', handleOrientation, true);
           state.gyroActive = true;
           if (channel) channel.postMessage({ type: 'hello', room: roomCode });
           showToast('Gyroscope gimbal active');
-        } catch (_) {
-          showToast('Device orientation unavailable on this browser');
-        }
+        } catch (_) { showToast('Device orientation unavailable on this browser'); }
       });
 
       document.getElementById('btn-calibrate-gyro').addEventListener('click', () => {
-        state.zeroPitch += state.pitch * 35;
-        state.zeroRoll += state.roll * 35;
-        showToast('Gimbal centered');
+        state.zeroPitch += state.pitch * 35; state.zeroRoll += state.roll * 35; showToast('Gimbal centered');
       });
 
       const boostBtn = document.getElementById('btn-phone-boost');
       ['pointerdown', 'touchstart'].forEach((ev) => boostBtn.addEventListener(ev, () => { state.boosting = true; }));
       ['pointerup', 'pointerleave', 'touchend', 'touchcancel'].forEach((ev) => boostBtn.addEventListener(ev, () => { state.boosting = false; }));
 
-      // Controls & Modals
       renderQrSvg();
-
-      function openQr() {
-        renderQrSvg();
-        qrModal.classList.remove('hidden');
-        qrModal.classList.add('flex');
-      }
-      function closeQr() {
-        qrModal.classList.add('hidden');
-        qrModal.classList.remove('flex');
-      }
+      function openQr() { renderQrSvg(); qrModal.classList.remove('hidden'); qrModal.classList.add('flex'); qrModal.style.display = 'flex'; }
+      function closeQr() { qrModal.classList.add('hidden'); qrModal.classList.remove('flex'); qrModal.style.display = 'none'; }
 
       document.getElementById('btn-qr').addEventListener('click', openQr);
       document.getElementById('btn-open-qr').addEventListener('click', openQr);
       document.getElementById('btn-close-qr').addEventListener('click', closeQr);
       document.getElementById('btn-controller-preview').addEventListener('click', enterPhoneView);
       document.getElementById('btn-exit-phone').addEventListener('click', exitPhoneView);
-
-      document.getElementById('pair-url-input').addEventListener('input', (e) => {
-        customBaseUrl = e.target.value.trim();
-        renderQrSvg();
-      });
+      document.getElementById('pair-url-input').addEventListener('input', (e) => { customBaseUrl = e.target.value.trim(); renderQrSvg(); });
 
       document.getElementById('btn-copy-url').addEventListener('click', async () => {
         const url = buildPairUrl();
-        try {
-          await navigator.clipboard.writeText(url);
-        } catch (_) {
-          const inp = document.getElementById('pair-url-input');
-          inp.select();
-          document.execCommand('copy');
-        }
+        try { await navigator.clipboard.writeText(url); } catch (_) { const inp = document.getElementById('pair-url-input'); inp.select(); document.execCommand('copy'); }
         showToast('Pairing link copied');
       });
 
@@ -922,66 +650,28 @@
       });
 
       document.getElementById('btn-launch').addEventListener('click', () => {
-        initAudio();
-        resetFlight();
-        overlayModal.classList.add('hidden');
-        closeQr();
-        state.running = true;
-        playCue(520, 0.14);
+        initAudio(); resetFlight();
+        overlayModal.classList.add('hidden'); overlayModal.style.display = 'none';
+        closeQr(); state.running = true; playCue(520, 0.14);
       });
 
-      window.addEventListener('keydown', (e) => {
-        state.keys[e.code] = true;
-        if (e.code === 'Space') state.boosting = true;
-        if (e.code === 'KeyR') {
-          state.pointerOffset.x = 0;
-          state.pointerOffset.y = 0;
-          showToast('Gimbal recentered');
-        }
-      });
-      window.addEventListener('keyup', (e) => {
-        state.keys[e.code] = false;
-        if (e.code === 'Space') state.boosting = false;
-      });
+      window.addEventListener('keydown', (e) => { state.keys[e.code] = true; if (e.code === 'Space') state.boosting = true; if (e.code === 'KeyR') { state.pointerOffset.x = 0; state.pointerOffset.y = 0; showToast('Gimbal recentered'); } });
+      window.addEventListener('keyup', (e) => { state.keys[e.code] = false; if (e.code === 'Space') state.boosting = false; });
+      window.addEventListener('mousemove', (e) => { if (state.phoneConnected || state.simPhone) return; state.pointerOffset.x = ((e.clientX / window.innerWidth) - 0.5) * 1.4; state.pointerOffset.y = ((e.clientY / window.innerHeight) - 0.5) * 1.4; });
+      window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 
-      window.addEventListener('mousemove', (e) => {
-        if (state.phoneConnected || state.simPhone) return;
-        state.pointerOffset.x = ((e.clientX / window.innerWidth) - 0.5) * 1.4;
-        state.pointerOffset.y = ((e.clientY / window.innerHeight) - 0.5) * 1.4;
-      });
-
-      window.addEventListener('resize', () => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-      });
-
-      // Main animation loop
       let lastTime = performance.now();
       function animate(now) {
         requestAnimationFrame(animate);
-        const dt = Math.min(0.05, (now - lastTime) / 1000);
-        lastTime = now;
-
+        const dt = Math.min(0.05, (now - lastTime) / 1000); lastTime = now;
         const livePhone = state.phoneConnected && (now - state.lastTelemetryAt < 2500);
-        if (state.phoneConnected && !livePhone && !state.simPhone) {
-          setConnectedUi(false, 'Phone signal idle');
-        }
+        if (state.phoneConnected && !livePhone && !state.simPhone) setConnectedUi(false, 'Phone signal idle');
 
         if (state.running && !state.paused && !state.gameOver) {
-          let steerX = 0;
-          let steerY = 0;
-
+          let steerX = 0, steerY = 0;
           if (livePhone || state.simPhone) {
-            if (state.simPhone) {
-              steerX = Math.sin(now * 0.0014) * 0.72;
-              steerY = Math.cos(now * 0.0011) * 0.45;
-              inputSourceLabel.textContent = `Simulated Phone Gimbal (${roomCode})`;
-            } else {
-              steerX = state.roll;
-              steerY = state.pitch;
-              inputSourceLabel.textContent = `Phone Gyro Gimbal (${roomCode})`;
-            }
+            if (state.simPhone) { steerX = Math.sin(now * 0.0014) * 0.72; steerY = Math.cos(now * 0.0011) * 0.45; inputSourceLabel.textContent = `Simulated Phone Gimbal (${roomCode})`; }
+            else { steerX = state.roll; steerY = state.pitch; inputSourceLabel.textContent = `Phone Gyro Gimbal (${roomCode})`; }
           } else {
             const kLeft = state.keys['KeyA'] || state.keys['ArrowLeft'] ? -1 : 0;
             const kRight = state.keys['KeyD'] || state.keys['ArrowRight'] ? 1 : 0;
@@ -991,102 +681,49 @@
             steerY = (kUp + kDown) || state.pointerOffset.y * 0.75;
             inputSourceLabel.textContent = 'Keyboard / Mouse Gimbal';
           }
-
-          steerX = Math.max(-1, Math.min(1, steerX));
-          steerY = Math.max(-1, Math.min(1, steerY));
-
-          const targetSpeed = state.boosting ? 390 : 240;
-          state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 4);
+          steerX = Math.max(-1, Math.min(1, steerX)); steerY = Math.max(-1, Math.min(1, steerY));
+          state.speed += ((state.boosting ? 390 : 240) - state.speed) * Math.min(1, dt * 4);
           const worldSpeed = (state.speed / 240) * 58;
-
-          flight.x += steerX * 36 * dt;
-          flight.y -= steerY * 28 * dt;
-          flight.x = Math.max(-36, Math.min(36, flight.x));
-          flight.y = Math.max(-16, Math.min(34, flight.y));
-
+          flight.x = Math.max(-36, Math.min(36, flight.x + steerX * 36 * dt));
+          flight.y = Math.max(-16, Math.min(34, flight.y - steerY * 28 * dt));
           planeGroup.position.set(flight.x, flight.y, 0);
-          planeGroup.rotation.z = -steerX * 0.85;
-          planeGroup.rotation.x = -steerY * 0.45;
-
+          planeGroup.rotation.z = -steerX * 0.85; planeGroup.rotation.x = -steerY * 0.45;
           gimbalReticle.style.transform = `translate(${steerX * 42}px, ${steerY * 32}px) rotate(${-steerX * 18}deg)`;
-
           const burnerScale = state.boosting ? 2.15 : 0.95 + Math.abs(steerX) * 0.25;
           afterburner.scale.set(state.boosting ? 1.35 : 1, burnerScale, state.boosting ? 1.35 : 1);
           burnerMat.color.setHex(state.boosting ? 0x38bdf8 : 0xfb923c);
+          leftTrailPts.pop(); leftTrailPts.unshift(new THREE.Vector3(-3.5, -0.1, 0.2).applyMatrix4(planeGroup.matrixWorld));
+          rightTrailPts.pop(); rightTrailPts.unshift(new THREE.Vector3(3.5, -0.1, 0.2).applyMatrix4(planeGroup.matrixWorld));
+          leftTrail.geometry.setFromPoints(leftTrailPts); rightTrail.geometry.setFromPoints(rightTrailPts);
+          if (engineOsc) engineOsc.frequency.value = state.boosting ? 118 : 68 + Math.abs(steerX) * 16;
 
-          const leftTip = new THREE.Vector3(-3.5, -0.1, 0.2).applyMatrix4(planeGroup.matrixWorld);
-          const rightTip = new THREE.Vector3(3.5, -0.1, 0.2).applyMatrix4(planeGroup.matrixWorld);
-          leftTrailPts.pop();
-          leftTrailPts.unshift(leftTip);
-          rightTrailPts.pop();
-          rightTrailPts.unshift(rightTip);
-          leftTrail.geometry.setFromPoints(leftTrailPts);
-          rightTrail.geometry.setFromPoints(rightTrailPts);
-
-          if (engineOsc) {
-            engineOsc.frequency.value = state.boosting ? 118 : 68 + Math.abs(steerX) * 16;
-          }
-
-          // Move buildings & check collisions
           for (let i = 0; i < buildings.length; i++) {
-            const b = buildings[i];
-            b.mesh.position.z += worldSpeed * dt;
-            if (b.mesh.position.z > 26) {
-              b.mesh.position.z -= 420;
-            }
-            const dz = Math.abs(b.mesh.position.z - planeGroup.position.z);
-            const dx = Math.abs(b.mesh.position.x - planeGroup.position.x);
-            const topY = b.mesh.position.y + b.h / 2;
-            if (dz < b.d * 0.5 + 1.8 && dx < b.w * 0.5 + 2.4 && planeGroup.position.y < topY) {
+            const b = buildings[i]; b.mesh.position.z += worldSpeed * dt;
+            if (b.mesh.position.z > 26) b.mesh.position.z -= 420;
+            if (Math.abs(b.mesh.position.z - planeGroup.position.z) < b.d * 0.5 + 1.8 && Math.abs(b.mesh.position.x - planeGroup.position.x) < b.w * 0.5 + 2.4 && planeGroup.position.y < b.mesh.position.y + b.h / 2) {
               state.hull -= 42 * dt * 4;
-              if (state.hull <= 0) {
-                state.hull = 0;
-                updateHud();
-                triggerGameOver();
-                break;
-              }
+              if (state.hull <= 0) { state.hull = 0; updateHud(); triggerGameOver(); break; }
             }
           }
-
-          // Move rings & score
           for (let i = 0; i < rings.length; i++) {
-            const r = rings[i];
-            r.mesh.position.z += worldSpeed * dt;
-            r.mesh.rotation.z += dt * 0.8;
-            if (!r.passed && r.mesh.position.z > -2 && r.mesh.position.z < 6) {
-              const dist = Math.hypot(r.mesh.position.x - planeGroup.position.x, r.mesh.position.y - planeGroup.position.y);
-              if (dist < 8.2) {
-                r.passed = true;
-                state.rings += 1;
-                state.score += state.boosting ? 350 : 200;
-                state.hull = Math.min(100, state.hull + 4);
-                playCue(680 + Math.min(400, state.rings * 25), 0.12);
-                showToast(`Gate +${state.boosting ? 350 : 200}`);
-              }
+            const r = rings[i]; r.mesh.position.z += worldSpeed * dt; r.mesh.rotation.z += dt * 0.8;
+            if (!r.passed && r.mesh.position.z > -2 && r.mesh.position.z < 6 && Math.hypot(r.mesh.position.x - planeGroup.position.x, r.mesh.position.y - planeGroup.position.y) < 8.2) {
+              r.passed = true; state.rings += 1; state.score += state.boosting ? 350 : 200; state.hull = Math.min(100, state.hull + 4);
+              playCue(680 + Math.min(400, state.rings * 25), 0.12); showToast(`Gate +${state.boosting ? 350 : 200}`);
             }
-            if (r.mesh.position.z > 24) {
-              r.passed = false;
-              r.mesh.position.z -= 340;
-              r.mesh.position.set((Math.random() - 0.5) * 24, -4 + Math.random() * 24, r.mesh.position.z);
-            }
+            if (r.mesh.position.z > 24) { r.passed = false; r.mesh.position.z -= 340; r.mesh.position.set((Math.random() - 0.5) * 24, -4 + Math.random() * 24, r.mesh.position.z); }
           }
-
           state.score += dt * (state.boosting ? 45 : 18);
           updateHud();
         }
-
-        // Follow camera with gimbal lag & boost FOV kick
-        const targetFov = state.boosting ? 76 : 62;
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
+        camera.fov += ((state.boosting ? 76 : 62) - camera.fov) * Math.min(1, dt * 5);
         camera.updateProjectionMatrix();
         camera.position.x += (flight.x * 0.78 - camera.position.x) * Math.min(1, dt * 6);
         camera.position.y += (flight.y * 0.72 + 5.5 - camera.position.y) * Math.min(1, dt * 6);
         camera.position.z = 14.5;
         camera.lookAt(flight.x * 0.55, flight.y * 0.55 + 1.2, -35);
-
         renderer.render(scene, camera);
       }
-
       updateHud();
       requestAnimationFrame(animate);
     })();
