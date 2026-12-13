@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Skyline Gyro — QR Phone Gimbal City Flight</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
@@ -268,12 +269,104 @@
       const isPhoneMode = params.get('mode') === 'controller';
 
       const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('skyline_gyro_' + roomCode) : null;
+      let peer = null;
+      let dataConn = null;
+      let peerReconnectTimer = null;
+
+      function applyIncomingTelemetry(msg) {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'hello') {
+          setConnectedUi(true, 'Phone gyro connected');
+          if (channel) channel.postMessage({ type: 'ack', room: roomCode });
+          if (dataConn && dataConn.open) dataConn.send({ type: 'ack', room: roomCode });
+        } else if (msg.type === 'gyro' && !isPhoneMode) {
+          state.lastTelemetryAt = performance.now();
+          setConnectedUi(true, 'Streaming live gimbal');
+          state.pitch = Math.max(-1, Math.min(1, msg.pitch || 0));
+          state.roll = Math.max(-1, Math.min(1, msg.roll || 0));
+          state.yaw = msg.yaw || 0;
+          state.boosting = Boolean(msg.boost);
+        }
+      }
+
+      function sendControllerPayload(payload) {
+        if (channel) channel.postMessage(payload);
+        if (dataConn && dataConn.open) {
+          try { dataConn.send(payload); } catch (_) {}
+        }
+      }
+
+      function initWebRtcPairing() {
+        if (typeof Peer === 'undefined') return;
+        const prefix = 'skyline-gyro-' + roomCode.toLowerCase();
+        const myId = isPhoneMode ? (prefix + '-phone-' + Math.random().toString(36).slice(2, 6)) : (prefix + '-host');
+        const targetHostId = prefix + '-host';
+
+        try {
+          peer = new Peer(myId, { debug: 0 });
+        } catch (_) {
+          return;
+        }
+
+        peer.on('open', () => {
+          if (isPhoneMode) {
+            const connectToHost = () => {
+              if (!peer || peer.destroyed) return;
+              const conn = peer.connect(targetHostId, { reliable: false });
+              dataConn = conn;
+              conn.on('open', () => {
+                setConnectedUi(true, 'Linked to laptop');
+                conn.send({ type: 'hello', room: roomCode });
+              });
+              conn.on('close', () => {
+                setConnectedUi(false, 'Reconnecting...');
+                clearTimeout(peerReconnectTimer);
+                peerReconnectTimer = setTimeout(connectToHost, 1500);
+              });
+            };
+            connectToHost();
+          } else {
+            setConnectedUi(false, 'Ready for QR scan');
+          }
+        });
+
+        peer.on('connection', (conn) => {
+          if (isPhoneMode) return;
+          dataConn = conn;
+          conn.on('open', () => {
+            setConnectedUi(true, 'Phone remote linked');
+            conn.send({ type: 'ack', room: roomCode });
+          });
+          conn.on('data', (msg) => applyIncomingTelemetry(msg));
+          conn.on('close', () => setConnectedUi(false, 'Phone disconnected'));
+        });
+
+        peer.on('error', () => {
+          if (!isPhoneMode) setConnectedUi(false, 'Relay fallback active');
+        });
+      }
 
       const state = {
-        running: false, paused: false, gameOver: false, score: 0, rings: 0, best: 0,
-        hull: 100, speed: 240, boosting: false, pitch: 0, roll: 0, yaw: 0,
-        zeroPitch: 0, zeroRoll: 0, gyroActive: false, phoneConnected: false,
-        simPhone: false, audioEnabled: true, keys: {}, pointerOffset: { x: 0, y: 0 },
+        running: false,
+        paused: false,
+        gameOver: false,
+        score: 0,
+        rings: 0,
+        best: 0,
+        hull: 100,
+        speed: 240,
+        boosting: false,
+        pitch: 0,
+        roll: 0,
+        yaw: 0,
+        zeroPitch: 0,
+        zeroRoll: 0,
+        gyroActive: false,
+        phoneConnected: false,
+        simPhone: false,
+        audioEnabled: true,
+        keys: {},
+        pointerOffset: { x: 0, y: 0 },
         lastTelemetryAt: 0
       };
 
@@ -556,23 +649,15 @@
       }
 
       if (channel) {
-        channel.onmessage = (ev) => {
-          const msg = ev.data || {};
-          if (msg.type === 'hello') { setConnectedUi(true, 'Phone gyro connected'); channel.postMessage({ type: 'ack', room: roomCode }); }
-          else if (msg.type === 'gyro' && !isPhoneMode) {
-            state.lastTelemetryAt = performance.now(); setConnectedUi(true, 'Streaming live gimbal');
-            state.pitch = Math.max(-1, Math.min(1, msg.pitch || 0));
-            state.roll = Math.max(-1, Math.min(1, msg.roll || 0));
-            state.yaw = msg.yaw || 0; state.boosting = Boolean(msg.boost);
-          }
-        };
+        channel.onmessage = (ev) => applyIncomingTelemetry(ev.data || {});
       }
+      initWebRtcPairing();
 
       const desktopUi = document.getElementById('desktop-ui');
       function enterPhoneView() {
         desktopUi.style.display = 'none'; overlayModal.style.display = 'none'; qrModal.style.display = 'none';
         phoneUi.classList.remove('hidden'); phoneUi.classList.add('flex'); phoneUi.style.display = 'flex';
-        if (channel) channel.postMessage({ type: 'hello', room: roomCode });
+        sendControllerPayload({ type: 'hello', room: roomCode });
       }
       function exitPhoneView() {
         phoneUi.classList.add('hidden'); phoneUi.classList.remove('flex'); phoneUi.style.display = 'none';
@@ -590,7 +675,7 @@
         document.getElementById('gyro-roll').textContent = `${Math.round(rollDeg)}°`;
         document.getElementById('gyro-yaw').textContent = `${state.yaw}°`;
         document.getElementById('phone-gimbal-puck').style.transform = `translate(${state.roll * 56}px, ${state.pitch * 56}px)`;
-        if (channel) channel.postMessage({ type: 'gyro', room: roomCode, pitch: state.pitch, roll: state.roll, yaw: state.yaw, boost: state.boosting });
+        sendControllerPayload({ type: 'gyro', room: roomCode, pitch: state.pitch, roll: state.roll, yaw: state.yaw, boost: state.boosting });
       }
 
       document.getElementById('btn-enable-gyro').addEventListener('click', async () => {
@@ -600,7 +685,7 @@
           }
           window.addEventListener('deviceorientation', handleOrientation, true);
           state.gyroActive = true;
-          if (channel) channel.postMessage({ type: 'hello', room: roomCode });
+          sendControllerPayload({ type: 'hello', room: roomCode });
           showToast('Gyroscope gimbal active');
         } catch (_) { showToast('Device orientation unavailable on this browser'); }
       });
